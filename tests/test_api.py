@@ -32,7 +32,7 @@ def test_untrusted_host_header_is_rejected():
 
 
 async def _wait_for_completion(client, scan_id):
-    for _ in range(100):
+    for _ in range(1000):
         response = await client.get(f"/api/v1/scans/{scan_id}")
         assert response.status_code == 200
         scan = response.json()

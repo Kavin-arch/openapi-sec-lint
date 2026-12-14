@@ -1,3 +1,5 @@
+import json
+
 from api_checker.scanner.checks.coverage_gaps import (
     check_configuration_exposure,
     check_function_authorization,
@@ -31,6 +33,11 @@ def test_sensitive_business_flow_and_external_consumption_are_flagged():
     assert check_unsafe_consumption(spec)[0].rule_id == "CONSUME-001"
 
 
+def test_consumption_review_does_not_match_generic_fetches_from_service():
+    spec = _spec({"get": {"summary": "Fetch a Git tree from the API"}}, "/repos/{owner}/{repo}/git/trees/{sha}")
+    assert check_unsafe_consumption(spec) == []
+
+
 def test_configuration_exposure_flags_internal_server_and_verbose_errors():
     spec = _spec({"get": {"responses": {"500": {"content": {"application/json": {"schema": {"properties": {"stackTrace": {"type": "string"}}}}}}}}})
     spec["servers"] = [{"url": "http://localhost:8080"}]
@@ -53,14 +60,54 @@ def test_contract_gaps_cover_auth_responses_credentials_strings_and_uploads():
             "password_hint": {"type": "string"},
         }}}}},
         "responses": {"200": {"description": "ok"}},
+        "security": [{"oauth": ["write"]}],
+        "x-security-rate-limit": "Write requests are limited to 30 per minute.",
     }})
-    issues = check_operation_contract_gaps(spec)[0].evidence["issues"]
+    findings = check_operation_contract_gaps(spec)
+    assert len(findings) == 1
+    issues = findings[0].evidence["issues"]
     assert any("query or cookie" in issue for issue in issues)
     assert any("401" in issue for issue in issues)
+    assert any("403" in issue for issue in issues)
     assert any("429" in issue for issue in issues)
     assert any("Multipart" in issue for issue in issues)
     assert any("maxLength" in issue for issue in issues)
     assert any("format: password" in issue for issue in issues)
+
+
+def test_contract_response_codes_are_conditional_and_findings_are_per_operation():
+    spec = _spec({
+        "get": {"responses": {"200": {"description": "ok"}}},
+        "post": {
+            "security": [{"bearer": []}],
+            "x-security-authorization": "Only owners may modify this resource.",
+            "responses": {"200": {"description": "ok"}},
+        },
+    })
+    findings = check_operation_contract_gaps(spec)
+    assert len(findings) == 1
+    assert findings[0].affected_operations == ["POST /items"]
+    issues = findings[0].evidence["issues"]
+    assert any("401" in issue for issue in issues)
+    assert any("403" in issue for issue in issues)
+    assert not any("429" in issue for issue in issues)
+
+    from api_checker.scanner.engine import analyze
+
+    scanned, _ = analyze(json.dumps(spec), "contract.yaml")
+    contract = [finding for finding in scanned if finding["rule_id"] == "CONTRACT-001"]
+    assert len(contract) == 1
+    assert contract[0]["affected_operations"] == ["POST /items"]
+    assert len(contract[0]["evidence"]["issues"]) == 2
+
+    public = _spec({
+        "get": {
+            "security": [],
+            "x-security-public": "Health is intentionally public.",
+            "responses": {"200": {"description": "ok"}},
+        }
+    }, "/api/health")
+    assert check_operation_contract_gaps(public) == []
 
 
 def test_pagination_tokens_are_not_reported_as_sensitive_response_fields():

@@ -41,6 +41,26 @@ def test_swagger_20_is_supported():
     assert parse_spec(json.dumps(document))["swagger"] == "2.0"
 
 
+def test_security_annotations_require_reasons_and_explicit_public_security():
+    base = {"openapi": "3.0.3", "info": {"title": "A", "version": "1"}, "paths": {}}
+    missing_reason = json.loads(json.dumps(base))
+    missing_reason["paths"] = {"/health": {"get": {"x-security-public": " "}}}
+    with pytest.raises(SpecError, match="x-security-public must contain a non-empty reason"):
+        parse_spec(json.dumps(missing_reason))
+
+    protected_global = json.loads(json.dumps(base))
+    protected_global["security"] = [{"bearer": []}]
+    protected_global["paths"] = {
+        "/health": {"get": {"x-security-public": "Public health check."}}
+    }
+    with pytest.raises(SpecError, match="must not also declare security"):
+        parse_spec(json.dumps(protected_global))
+
+    valid_public = json.loads(json.dumps(protected_global))
+    valid_public["paths"]["/health"]["get"]["security"] = []
+    assert parse_spec(json.dumps(valid_public))["paths"]["/health"]["get"]["security"] == []
+
+
 def test_openapi_31_allows_components_without_paths():
     document = {"openapi": "3.1.0", "info": {"title": "A", "version": "1"}, "components": {"schemas": {}}}
     assert parse_spec(json.dumps(document))["components"] == {"schemas": {}}

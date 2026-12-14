@@ -28,3 +28,30 @@ python -m api_checker.cli scan corpus/specs/petstore.yaml --output openapi-sec-l
 ```
 
 The Spectral ruleset file contained `extends: spectral:oas`.
+
+## Large and repeated workload baseline
+
+On the same Windows / Python 3.12.5 host, the directory scan measured all
+three checked-in specifications (1,890 operations; two files were 10.9 MB and
+8.3 MB). It took **69.449 s** with **363.5 MiB peak sampled aggregate RSS**
+and produced 15,218 findings. RSS was sampled every 50 ms across the CLI
+process and its scan subprocesses.
+
+To isolate per-file startup overhead, 20 byte-for-byte copies of the 23 KB
+Petstore fixture were scanned sequentially (380 operations total). That run
+took **27.696 s** with **54.2 MiB peak sampled aggregate RSS** and produced
+1,420 findings. This confirms the current directory mode has meaningful
+repeated-process overhead; it is a
+baseline only, not a reason to add parallelism without measuring memory and
+failure behavior under a larger workload.
+
+Reproduce with:
+
+```powershell
+python scripts/benchmark_workload.py corpus/specs
+python scripts/benchmark_workload.py corpus/specs/petstore.yaml --repeat 20
+```
+
+The harness reports elapsed time and sampled peak RSS alongside scan,
+operation, and finding counts. Results vary with hardware, OS, and background
+load. Do not compare them directly to the single-spec timings above.

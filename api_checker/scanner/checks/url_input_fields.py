@@ -25,7 +25,11 @@ URL_FIELD_NAMES = {
     "returnurl",
     "endpoint_url",
     "endpointurl",
+    "checkout_uri",
+    "checkouturi",
 }
+_FETCH_CONTEXT = {"callback", "webhook", "redirect", "registry", "registries", "checkout", "fetch", "download", "import", "remote", "endpoint"}
+_DESCRIPTIVE_URL_CONTEXT = {"contact", "link", "detector", "documentation", "homepage", "website", "redirect", "icon"}
 
 
 def _looks_like_url_field(name: str) -> bool:
@@ -38,12 +42,16 @@ def check_url_input_fields(spec: dict[str, Any]) -> list[Finding]:
     matches: list[tuple[str, str, str]] = []
     for method, path, path_item, operation, operation_pointer in _operation_entries_with_pointers(spec):
         operation_name = _operation_name(method, path)
+        context = f"{path} {operation.get('operationId', '')} {operation.get('summary', '')}".lower()
+        context_words = set(context.replace("-", "_").split("_"))
+        has_fetch_context = bool(context_words & _FETCH_CONTEXT)
 
         def inspect(
             schema: Any,
             schema_pointer: str,
             name_hint: str = "",
             operation_label: str = operation_name,
+            fetch_context: bool = has_fetch_context,
         ) -> None:
             if not isinstance(schema, dict):
                 return
@@ -51,11 +59,25 @@ def check_url_input_fields(spec: dict[str, Any]) -> list[Finding]:
                 leaf = field_path.rsplit(".", 1)[-1] if field_path else name_hint
                 normalized = leaf.replace("-", "_").lower()
                 compact = normalized.replace("_", "")
+                field_words = set(field_path.replace("-", "_").lower().split("."))
+                field_words = {word for field in field_words for word in field.split("_")}
+                if field_words & _DESCRIPTIVE_URL_CONTEXT:
+                    continue
+                if normalized in {"return_url", "return_uri", "redirect_uri", "redirect_url"}:
+                    continue
+                if normalized in {"url", "uri", "path"} and not fetch_context:
+                    continue
                 is_url = (
                     str(node.get("format", "")).lower() in {"uri", "url"}
                     or _looks_like_url_field(leaf)
                     or compact in URL_FIELD_NAMES
                 )
+                if (
+                    str(node.get("format", "")).lower() in {"uri", "url"}
+                    and not _looks_like_url_field(leaf)
+                    and not fetch_context
+                ):
+                    continue
                 if is_url and "enum" not in node and "pattern" not in node:
                     matches.append(
                         (

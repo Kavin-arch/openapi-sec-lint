@@ -9,6 +9,8 @@ def check_authentication(spec: dict[str, Any]) -> list[Finding]:
     missing: list[tuple[str, str]] = []
     global_security = spec.get("security")
     for method, path, _, operation, operation_pointer in _operation_entries_with_pointers(spec):
+        if isinstance(operation.get("x-security-public"), str) and operation["x-security-public"].strip():
+            continue
         requirements = operation["security"] if "security" in operation else global_security
         # Security Requirement Objects are alternatives (OR). An empty object
         # is an explicit anonymous alternative, so authentication is optional.

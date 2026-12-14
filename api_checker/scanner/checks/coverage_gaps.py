@@ -133,26 +133,57 @@ def check_inventory_lifecycle(spec: dict[str, Any]) -> list[Finding]:
 
 def check_unsafe_consumption(spec: dict[str, Any]) -> list[Finding]:
     items = []
+    ingestion_action = re.compile(r"\b(?:import|ingest|synchroni[sz]e|consume)\b", re.I)
+    external_source = re.compile(r"\b(?:third[ -]party|external|partner|provider|upstream)\b", re.I)
     for method, path, _, operation, op_ptr in _operation_entries_with_pointers(spec):
         text = f"{path} {operation.get('operationId', '')} {operation.get('summary', '')} {operation.get('description', '')}"
-        if re.search(r"(?:third.party|external|provider|partner|import|synchroni[sz]e|fetch|consume)", text, re.I):
+        import_route = re.search(r"(?:^|/)import(?:/|$)", path, re.I) is not None
+        if import_route or (ingestion_action.search(text) and external_source.search(text)):
             items.append((_operation_name(method, path), op_ptr, "Operation appears to consume or import data from an external system"))
     return _finding("CONSUME-001", "External data consumption needs validation review", "Operation metadata suggests that the service may import or consume data from an external system; the specification cannot establish whether that data is trusted or validated.", "Validate upstream responses against explicit schemas, constrain content types and sizes, and treat third-party data as untrusted input.", items, "medium")
 
 
 def check_operation_contract_gaps(spec: dict[str, Any]) -> list[Finding]:
-    items = []
+    grouped: dict[str, list[tuple[str, str]]] = {}
+    global_security = spec.get("security", [])
     for method, path, path_item, operation, op_ptr in _operation_entries_with_pointers(spec):
         responses = _responses(operation)
-        for status in ("401", "403", "429"):
+        operation_name = _operation_name(method, path)
+        issues = grouped.setdefault(operation_name, [])
+        requirements = operation.get("security", global_security)
+        authentication_applies = (
+            isinstance(requirements, list)
+            and bool(requirements)
+            and all(isinstance(requirement, dict) and bool(requirement) for requirement in requirements)
+        )
+        authorization_applies = isinstance(operation.get("x-security-authorization"), str) and bool(
+            operation["x-security-authorization"].strip()
+        )
+        if isinstance(requirements, list):
+            authorization_applies = authorization_applies or any(
+                isinstance(requirement, dict)
+                and any(isinstance(scopes, list) and bool(scopes) for scopes in requirement.values())
+                for requirement in requirements
+            )
+        rate_limiting_applies = isinstance(operation.get("x-security-rate-limit"), str) and bool(
+            operation["x-security-rate-limit"].strip()
+        )
+        required_responses = []
+        if authentication_applies:
+            required_responses.append("401")
+        if authorization_applies:
+            required_responses.append("403")
+        if rate_limiting_applies:
+            required_responses.append("429")
+        for status in required_responses:
             if not any(str(code) == status or str(code).lower() == "default" for code in responses):
-                items.append((_operation_name(method, path), pointer_join(pointer_join(op_ptr, "responses"), status), f"No documented {status} response"))
+                issues.append((pointer_join(pointer_join(op_ptr, "responses"), status), f"No documented {status} response"))
         for param, param_ptr in iter_parameters(spec, path_item, operation, op_ptr):
             if not isinstance(param, dict) or param.get("in") not in {"query", "cookie"}:
                 continue
             param_name = str(param.get("name", ""))
             if _SECRET.search(param_name):
-                items.append((_operation_name(method, path), param_ptr, "Credential-like value appears in a query or cookie parameter"))
+                issues.append((param_ptr, "Credential-like value appears in a query or cookie parameter"))
         for param, param_ptr in iter_parameters(spec, path_item, operation, op_ptr):
             name = str(param.get("name", ""))
             schema = param.get("schema")
@@ -162,19 +193,43 @@ def check_operation_contract_gaps(spec: dict[str, Any]) -> list[Finding]:
                 schema_ptr = param_ptr
             for node, ptr, trail in _schema_inputs(schema, schema_ptr, name):
                 if node.get("type") == "string" and not _PAGINATION.search(name) and not node.get("maxLength") and not node.get("pattern"):
-                    items.append((_operation_name(method, path), ptr, f"String parameter {name or trail} has no maxLength or pattern"))
+                    issues.append((ptr, f"String parameter {name or trail} has no maxLength or pattern"))
         for media, schema, schema_ptr in _request_schemas(spec, operation, op_ptr):
             if media.startswith("multipart/"):
-                items.append((_operation_name(method, path), schema_ptr, "Multipart upload contract does not declare a portable request-size limit"))
+                issues.append((schema_ptr, "Multipart upload contract does not declare a portable request-size limit"))
             for node, ptr, trail in _schema_inputs(schema, schema_ptr):
                 leaf = trail.rsplit(".", 1)[-1] if trail else ""
                 if re.search(r"(?:^|[_-])(password|passwd)(?:$|[_-])", leaf, re.I) and node.get("format") != "password":
-                    items.append((_operation_name(method, path), ptr, f"Credential-like field {trail or '<body>'} lacks format: password"))
+                    issues.append((ptr, f"Credential-like field {trail or '<body>'} lacks format: password"))
                 if node.get("type") == "string" and node.get("format") == "password" and not node.get("maxLength"):
-                    items.append((_operation_name(method, path), ptr, f"Password input {trail or '<body>'} has no maxLength"))
+                    issues.append((ptr, f"Password input {trail or '<body>'} has no maxLength"))
                 if node.get("type") == "string" and not _PAGINATION.search(trail.rsplit(".", 1)[-1] if trail else "") and not node.get("maxLength") and not node.get("pattern"):
-                    items.append((_operation_name(method, path), ptr, f"String input {trail or '<body>'} has no maxLength or pattern"))
-    return _finding("CONTRACT-001", "Request or response contract has common security gaps", "Credential placement, response codes, upload limits, and bounded string inputs are not fully described by this contract.", "Keep credentials out of URLs, document relevant error responses, limit upload bytes at the API gateway, and bound untrusted strings.", items, "low")
+                    issues.append((ptr, f"String input {trail or '<body>'} has no maxLength or pattern"))
+    findings = []
+    for operation_name, issues in grouped.items():
+        if not issues:
+            continue
+        findings.append(Finding(
+            rule_id="CONTRACT-001",
+            title="Request or response contract has common security gaps",
+            severity="low",
+            confidence="low",
+            summary="Credential placement, applicable error responses, upload limits, and bounded inputs are not fully described by this operation's contract.",
+            impact="Review the contract signal against runtime behavior and the intended API design.",
+            remediation="Keep credentials out of URLs, document applicable error responses, limit upload bytes at the API gateway, and bound untrusted strings.",
+            affected_operations=[operation_name],
+            evidence={
+                "issues": [issue for _, issue in issues],
+                "json_pointers": [pointer_fragment(pointer) for pointer, _ in issues],
+                "locations": [location(operation_name, pointer) for pointer, _ in issues],
+                "group_by_operation": True,
+                "operation_pointer": op_ptr,
+                "operation_count": 1,
+                "total_matches": len(issues),
+                "truncated": len(issues) > 100,
+            },
+        ))
+    return findings
 
 
 def check_oauth_unsafe_flows(spec: dict[str, Any]) -> list[Finding]:

@@ -98,6 +98,17 @@ def _one_finding_per_location(findings: list[dict[str, Any]]) -> list[dict[str, 
     for finding in findings:
         evidence = finding.get("evidence", {})
         locations = evidence.get("locations", []) if isinstance(evidence, dict) else []
+        if (
+            finding.get("rule_id") == "CONTRACT-001"
+            and isinstance(evidence, dict)
+            and evidence.pop("group_by_operation", False)
+        ):
+            operation_pointer = evidence.pop("operation_pointer", "")
+            finding["fingerprint"] = _fingerprint(
+                finding["rule_id"], {"pointer": operation_pointer}, {}
+            )
+            expanded.append(finding)
+            continue
         if not isinstance(locations, list) or not locations:
             finding["fingerprint"] = _fingerprint(finding["rule_id"], None, evidence)
             expanded.append(finding)

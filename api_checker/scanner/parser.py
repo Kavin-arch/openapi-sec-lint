@@ -268,6 +268,36 @@ def _validate_operation_security(spec: dict[str, Any], items: dict[str, Any]) ->
                 raise SpecError("Operation security fields must be arrays of Security Requirement Objects.")
 
 
+def _validate_security_annotations(spec: dict[str, Any], items: dict[str, Any]) -> None:
+    methods = ("get", "post", "put", "patch", "delete", "options", "head", "trace")
+    annotations = (
+        "x-security-public",
+        "x-security-authorization",
+        "x-security-rate-limit",
+    )
+    for raw_path_item in items.values():
+        path_item = resolve_local_ref(spec, raw_path_item)
+        if not isinstance(path_item, dict):
+            continue
+        for method in methods:
+            operation = path_item.get(method)
+            if not isinstance(operation, dict):
+                continue
+            for name in annotations:
+                if name in operation and (
+                    not isinstance(operation[name], str) or not operation[name].strip()
+                ):
+                    raise SpecError(f"{name} must contain a non-empty reason.")
+            if "x-security-public" in operation:
+                requirements = operation.get("security", spec.get("security", []))
+                if isinstance(requirements, list) and any(
+                    isinstance(requirement, dict) and requirement for requirement in requirements
+                ):
+                    raise SpecError(
+                        "An operation marked x-security-public must not also declare security."
+                    )
+
+
 def _validate_suppression_records(document: dict[str, Any]) -> None:
     pending: list[Any] = [document]
     seen: set[int] = set()
@@ -402,7 +432,9 @@ def parse_spec(
     if "security" in document and not _valid_security_requirements(document["security"]):
         raise SpecError("The 'security' field must be an array of Security Requirement Objects.")
     _validate_operation_security(document, paths)
+    _validate_security_annotations(document, paths)
     if is_openapi_3 and _openapi_31_or_later(version):
         _validate_operation_security(document, webhooks)
+        _validate_security_annotations(document, webhooks)
 
     return document

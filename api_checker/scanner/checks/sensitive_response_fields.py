@@ -54,7 +54,13 @@ _CachedSchemaMatches = tuple[dict[str, Any], str, str, tuple[_SensitiveMatch, ..
 def _is_sensitive_name(name: str) -> bool:
     leaf = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)
     leaf = re.sub(r"([a-z\d])([A-Z])", r"\1_\2", leaf).lower().replace("-", "_")
+    if "secret_scanning" in leaf or "personal_access_token_requests" in leaf:
+        return False
     tokens = set(re.findall(r"[a-z0-9]+", leaf))
+    if leaf.endswith(("_id", "_name", "_type", "_count", "_status")) and tokens & {
+        "password", "passwd", "secret", "token", "credential", "credentials"
+    }:
+        return False
     return (
         leaf in SENSITIVE_NAMES
         or bool(tokens & {"password", "passwd", "secret", "token", "ssn", "cvv", "cvc", "dob"})

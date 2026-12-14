@@ -55,7 +55,7 @@ not confirmation of runtime vulnerabilities. The prepared
 | `CONFIG-001` | Verbose 5xx schemas, wildcard request media types, or internal server URLs | Medium |
 | `INV-001` | Deprecated and prerelease routes that merit inventory review | Low |
 | `CONSUME-001` | Operations that appear to import or consume third-party data | Medium |
-| `CONTRACT-001` | Credential-like URL parameters, missing error responses, unbounded strings, and multipart uploads | Low |
+| `CONTRACT-001` | Credential-like URL parameters, applicable error responses, unbounded strings, and multipart uploads | Low |
 
 Read the [rule reference](docs/rules/README.md) for limitations and OWASP API
 Top 10/CWE mappings. `MASS-001` and `RESOURCE-002` are low severity because
@@ -83,6 +83,24 @@ x-security-ignore:
 
 Place the extension on an operation to suppress that rule for the operation,
 or on a schema property to suppress findings at that property and below it.
+
+Use `x-security-public` on an intentionally public operation to record why it
+has no authentication requirement. Pair it with `security: []` when the API
+has a global security requirement. For example:
+
+```yaml
+paths:
+  /api/health:
+    get:
+      security: []
+      x-security-public: "Unauthenticated liveness probe for the load balancer."
+```
+
+`CONTRACT-001` recommends a `401` response only when the operation requires
+authentication, a `403` when authorization scopes or `x-security-authorization`
+describe access control, and a `429` when `x-security-rate-limit` documents
+rate limiting. The extension values must contain a reason. Related contract
+gaps are grouped into one finding per operation.
 
 ## Install and run
 

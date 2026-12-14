@@ -9,19 +9,19 @@ python -m api_checker.cli scan corpus/specs --output corpus-report.json
 python scripts/verify_corpus.py corpus-report.json
 ```
 
-Findings are unique specification locations after shared component references
-are coalesced; `affected_operations` lists operations that use each location.
+Most findings are unique specification locations after shared component
+references are coalesced; `CONTRACT-001` groups related gaps into one finding
+per operation. `affected_operations` lists operations that use each location.
 They remain heuristic contract signals, not confirmed live vulnerabilities.
 
 | Snapshot | Operations | Findings | Critical | High | Medium | Low |
 |---|---:|---:|---:|---:|---:|---:|
-| Petstore | 19 | 75 | 0 | 0 | 12 | 63 |
-| GitHub REST | 1,259 | 8,937 | 0 | 0 | 1,407 | 7,530 |
-| Stripe | 612 | 10,000* | 0 | 0 | 104 | 9,896 |
+| Petstore | 19 | 71 | 0 | 0 | 12 | 59 |
+| GitHub REST | 1,259 | 5,415 | 0 | 0 | 1,312 | 4,103 |
+| Stripe | 612 | 9,732 | 0 | 0 | 49 | 9,683 |
 
-`*` Stripe reached the 10,000-finding output cap. The summary reports
-`truncated_findings: 1`; that flag indicates truncation without estimating the
-number of omitted records.
+The updated conditional response checks reduced low-severity contract findings
+on these snapshots. None reached the 10,000-finding output cap in this run.
 
 The GitHub and Stripe snapshots each contain thousands of low-severity
 resource-bound signals. Review the rule reference and configure `--disable`
